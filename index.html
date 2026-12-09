@@ -94,8 +94,6 @@ td.name:hover,a.pl:hover{color:var(--accent)}
 a.pl{color:inherit;text-decoration:none;cursor:pointer}
 a.pl:hover{text-decoration:underline}
 tr.out td{color:var(--muted)}
-th a[data-sort]{color:inherit;text-decoration:none}
-th.sorted{color:var(--text,inherit)}
 tr.sep td{border-bottom:2px solid var(--line);font-size:12px}
 .rank{width:2.6em;color:var(--muted);text-align:center!important}
 .rank span{display:inline-grid;place-items:center;min-width:24px;height:24px;border-radius:999px;font-size:12px;font-weight:700}
@@ -288,7 +286,6 @@ body.tv .records li br{display:none}
   <div class="bar">
     <label>Spiel <select id="game"></select></label>
     <label>Saison <select id="season"></select></label>
-    <label><input type="checkbox" id="notu"> ohne Turnierspiele</label>
   </div>
   <div id="view"></div>
 </main>
@@ -301,21 +298,17 @@ const pct = x => (x==null || isNaN(x)) ? "–" : Math.round(x*100) + " %";
 const dateDE = k => { const [y,m,d] = k.split("-"); return `${d}.${m}.${y}`; };
 const WD = ["So","Mo","Di","Mi","Do","Fr","Sa"];
 
-let DATA = null, state = {tab:"abend", game:"liga", notu:false, season:"", from:"", to:"", evening:"", player:"", pf:"", hp:"", hev:"", hm:"", sk:"val", sr:false};
-// Sortierbare Spalten der Saisontabelle (Schlüssel für den Hash: sort=<schlüssel>, angehängtes "-" = umgekehrt)
-const SORTKEYS = ["val","att","sp","s","n_","q","perf","f9a","co","hc","bl","s180","s140"], MINSORT = 10;
+let DATA = null, state = {tab:"abend", game:"liga", season:"", from:"", to:"", evening:"", player:"", pf:"", hp:"", hev:"", hm:""};
 // Bildschirmschoner am Board (?bildschirmschoner): ohne Bedienung, Ansichten wechseln von selbst
 const TV = new URLSearchParams(location.search).has("bildschirmschoner");
 if (!TV) try { Object.assign(state, JSON.parse(localStorage.getItem("rangliste") || "{}")); } catch {}
-const save = () => { if (TV) return; try { localStorage.setItem("rangliste", JSON.stringify({tab:state.tab, game:state.game, player:state.player, notu:state.notu})); } catch {} };
+const save = () => { if (TV) return; try { localStorage.setItem("rangliste", JSON.stringify({tab:state.tab, game:state.game, player:state.player})); } catch {} };
 
 // Ansicht in der Adresse: #reiter&game=…&season=…&player=… (nur was zum Reiter gehört; season nur, wenn nicht die laufende)
 const hashOf = (s = state) => {
   const e = encodeURIComponent, q = [s.tab, "game=" + e(s.game)];
-  if (s.notu) q.push("notu=1");
   if (s.season !== (currentSeason()?.id || "")) q.push("season=" + (s.season ? e(s.season) : "alle"));
   if (s.tab === "spieler" && s.player) q.push("player=" + e(s.player));
-  if (s.tab === "saison" && (s.sk !== "val" || s.sr)) q.push("sort=" + s.sk + (s.sr ? "-" : ""));
   if (s.tab === "duell" && s.d1 && s.d2) q.push("d1=" + e(s.d1), "d2=" + e(s.d2));
   if (s.tab === "spiele" && s.pf) q.push("f=" + e(s.pf));
   if (s.tab === "heatmaps" && s.hp) q.push("hp=" + e(s.hp));
@@ -329,11 +322,8 @@ function applyHash(){
   raw.split("&").forEach((p, i) => { const k = p.indexOf("="); if (k < 0) { if (!i) h.tab = dec(p); } else h[p.slice(0, k)] = dec(p.slice(k + 1)); });
   state.tab = TABS.includes(h.tab) ? h.tab : "abend";
   if (Object.hasOwn(GAMES, h.game)) state.game = h.game;
-  state.notu = h.notu === "1";
   state.season = h.season === "alle" ? "" : seasonOf(h.season) ? h.season : (currentSeason()?.id || "");
   applySeason();
-  const sk = (h.sort || "").replace(/-$/, "");
-  state.sk = SORTKEYS.includes(sk) ? sk : "val"; state.sr = state.sk === sk && (h.sort || "").endsWith("-");
   for (const [k, f] of [["player","player"], ["d1","d1"], ["d2","d2"], ["f","pf"], ["hp","hp"]])
     if (NAMES.has(h[k])) state[f] = h[k]; else if (k === "f" || k === "hp") state[f] = "";
   return true;
@@ -376,7 +366,7 @@ const isoDay = ev => new Date(ev + "T12:00").getDay() || 7;
 // alle Spiele der Spielart ohne Saisonfilter (für die Elo)
 function matchesAll(f = G().f){
   const wd = DATA.weekdays || [];
-  return DATA.matches.filter(m => valid(m) && !(state.notu && m.tu) && f(m) && (!wd.length || wd.includes(isoDay(m.ev))));
+  return DATA.matches.filter(m => valid(m) && f(m) && (!wd.length || wd.includes(isoDay(m.ev))));
 }
 // Spiele der gewählten Saison (state.from … state.to)
 function matches(f = G().f){
@@ -576,32 +566,14 @@ const VIEWS = {
     const list = matches(), prize = prizeMode(), A = attendance(), min = prize ? A.min : 0;
     const all = seasonTable(list);
     if (!all.length) return `<p class="empty">${seasonOf(state.season) ? `Noch keine Spiele in der ${esc(seasonLabel())}.` : "Keine Spiele für diese Auswahl."}</p>`;
+    const ok = all.filter(a=>a.att>=min), rest = all.filter(a=>a.att<min);
     const x = KIND()==="x01", F = formMap(list), s = seasonOf(state.season), done = seasonDone(s);
-    const cols0 = [["val","Wertung",""],["att","Abende","hide-s"],["sp","Sp",""],["s","S","hide-s"],["n_","N","hide-s"],["q","Quote","hide-s"],
-      ...(perf() ? [["perf",perf().label,""]] : []),
-      ...(x ? [["f9a","First 9"],["co","CO %"],["hc","Finish"],["bl","Leg"],["s180","180"],["s140","140+"]].map(c=>[...c,"hide-s"]) : [])];
-    const key = cols0.some(c=>c[0]===state.sk) ? state.sk : "val", rev = key===state.sk && state.sr, std = key==="val" && !rev;
-    // numerisch aufsteigend: bei N und Leg ist weniger besser; fehlende Werte immer unten
-    const asc = (key==="n_" || key==="bl") !== rev;
-    const get = a => key==="perf" ? a[perf().key] : key==="hc" && !a.hc ? null : a[key];
-    const cmp = (a,b) => { const p = get(a), q = get(b); return p==null || q==null ? (p==null)-(q==null) : asc ? p-q : q-p; };
-    let ok, rest, sepTxt;
-    if (key==="val") {
-      ok = all.filter(a=>a.att>=min); rest = all.filter(a=>a.att<min);
-      sepTxt = `Noch nicht gewertet (weniger als ${min} von ${A.held} Abenden da)`;
-    } else {
-      ok = all.filter(a=>a.sp>=MINSORT); rest = all.filter(a=>a.sp<MINSORT); rest.sort(cmp);
-      sepTxt = `unter ${MINSORT} Spielen`;
-    }
-    if (!std) ok.sort(cmp);
-    const sortLabel = cols0.find(c=>c[0]===key)[1];
     const cols = 8 + (perf() ? 1 : 0) + (x ? 6 : 0);
     const row = (a,i,out) => `<tr class="${out?"out":""}"><td class="rank ${!out&&i<3?"r"+(i+1):""}">${out?"":`<span>${i+1}</span>`}</td>
       <td class="name" data-p="${esc(a.id)}">${plink(a.id, a.n)}${formHtml(F.get(a.id))}</td><td class="pts" title="(${a.s} + ${BONUS}) ÷ (${a.sp} + ${2*BONUS})">${pct(a.val)}</td>
       <td class="hide-s">${a.att}</td><td>${a.sp}</td><td class="hide-s">${a.s}</td><td class="hide-s">${a.n_}</td><td class="hide-s">${pct(a.q)}</td>${perf() ? `<td>${fmt(a[perf().key], perf().d)}</td>` : ""}
       ${x ? `<td class="hide-s">${fmt(a.f9a)}</td><td class="hide-s">${pct(a.co)}</td><td class="hide-s">${a.hc||"–"}</td><td class="hide-s">${a.bl||"–"}</td><td class="hide-s">${a.s180}</td><td class="hide-s">${a.s140}</td>` : ""}</tr>`;
-    const pod = prize && std ? ok.slice(0,3) : [];
-    const th = ([k, l, c]) => `<th class="${c}${k===key ? " sorted" : ""}"${k===key ? ` aria-sort="${asc ? "ascending" : "descending"}"` : ""}><a data-sort="${k}" href="${esc(hashOf({...state, tab:"saison", sk:k, sr:k===key ? !rev : false}))}" title="Nach ${esc(l)} sortieren">${esc(l)}${k===key ? (asc ? " ▲" : " ▼") : ""}</a></th>`;
+    const pod = prize ? ok.slice(0,3) : [];
     // 180er der Saison: alle X01-Spiele, jeder Spieler mit mindestens einer 180
     const t180 = x && s ? aggregate(matches(GAMES.x01.f)).filter(a=>a.s180).sort((a,b)=>b.s180-a.s180) : null;
     return `${pod.length ? `<div class="card"><h2>${done ? "Saisonsieger" : "Spitze der Saison"} <small>${esc(G().label)} · ${esc(seasonLabel())}${done ? " · Endstand" : " · Zwischenstand"}</small></h2>
@@ -609,16 +581,14 @@ const VIEWS = {
         <div class="muted">Wertung ${pct(a.val)} · ${a.s} von ${a.sp} Spielen gewonnen</div></div>`).join("")}</div></div>` : ""}
     <div class="card"><h2>${s ? "Saisontabelle" : "Tabelle"} <small>${esc(G().label)} · ${esc(seasonLabel())} · ${A.held} Spielabende · ${list.length} Spiele</small></h2>
     <div class="scroll"><table>
-    <tr><th class="rank">#</th><th>Spieler</th>${cols0.map(th).join("")}</tr>
+    <tr><th class="rank">#</th><th>Spieler</th><th>Wertung</th><th class="hide-s">Abende</th><th>Sp</th><th class="hide-s">S</th><th class="hide-s">N</th><th class="hide-s">Quote</th>${perf() ? `<th>${perf().label}</th>` : ""}
+      ${x ? `<th class="hide-s">First 9</th><th class="hide-s">CO %</th><th class="hide-s">Finish</th><th class="hide-s">Leg</th><th class="hide-s">180</th><th class="hide-s">140+</th>` : ""}</tr>
     ${ok.map((a,i)=>row(a,i,false)).join("")}
-    ${rest.length ? `<tr class="sep"><td colspan="${cols}" class="muted" style="text-align:left">${sepTxt}</td></tr>` + rest.map(a=>row(a,0,true)).join("") : ""}
-    </table></div><p class="note">${std ? `Sortiert nach der <b>bereinigten Siegquote</b> (Wertung): (Siege + ${BONUS}) ÷ (Spiele + ${2*BONUS}).
+    ${rest.length ? `<tr class="sep"><td colspan="${cols}" class="muted" style="text-align:left">Noch nicht gewertet (weniger als ${min} von ${A.held} Abenden da)</td></tr>` + rest.map(a=>row(a,0,true)).join("") : ""}
+    </table></div><p class="note">Sortiert nach der <b>bereinigten Siegquote</b> (Wertung): (Siege + ${BONUS}) ÷ (Spiele + ${2*BONUS}).
       Bei Gleichstand entscheidet die Siegquote${perf() ? ", dann "+perf().label : ""}.
       ${prize ? `Gewertet wird, wer an mindestens der Hälfte der Spielabende da war (${min} von ${A.held}; jede Spielart zählt).`
-        : s ? "Ohne Mindestabende und ohne Preis." : ""}`
-      : `Sortiert nach <b>${esc(sortLabel)}</b> (${asc ? "aufsteigend" : "absteigend"}); fehlende Werte stehen unten.
-      ${key==="val" ? `Gewertet wird, wer an mindestens der Hälfte der Spielabende da war (${min} von ${A.held}).` : `Platzierung ab ${MINSORT} Spielen, wer weniger hat, steht ausgegraut darunter.`}`}
-      Spaltenkopf anklicken zum Sortieren, nochmal klicken kehrt um. Abende = Spielabende mit mindestens einem Spiel. Punkte hinter dem Namen: letzte 5 Spiele.</p></div>
+        : s ? "Ohne Mindestabende und ohne Preis." : ""} Abende = Spielabende mit mindestens einem Spiel. Punkte hinter dem Namen: letzte 5 Spiele.</p></div>
     ${t180 ? `<div class="card"><h2>🏆 180er der Saison <small>alle X01-Spiele · jede 180 wird belohnt</small></h2>${t180.length
       ? `<div class="scroll"><table><tr><th class="rank">#</th><th>Spieler</th><th>180er</th><th>Spiele</th></tr>${t180.map((a,i)=>`<tr><td class="rank"><span>${i+1}</span></td><td class="name" data-p="${esc(a.id)}">${plink(a.id, a.n)}</td><td class="pts">${a.s180}</td><td>${a.sp}</td></tr>`).join("")}</table></div>`
       : `<p class="empty">In dieser Saison noch keine 180.</p>`}</div>` : ""}`;
@@ -1032,7 +1002,7 @@ function gamesCard(list, title, days = true){
     const val = m.v==="X01" ? m.p.map(p=>fmt(p.avg)).join(" / ") : m.v==="Cricket" ? m.p.map(p=>fmt(p.mpr,2)).join(" / ") : "";
     const head = days && m.ev !== ev ? `<div class="day">${dateDE(ev = m.ev)}</div>` : "";
     return `${head}<div class="g" title="Spiel-ID ${esc(m.id)}"><span class="when">${t.toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})}</span>
-      <span class="who">${m.tu ? `<span class="tu" title="Turnierspiel${m.tu.phase ? " · " + esc(m.tu.phase) : ""} – zählt normal in der Wertung" aria-label="Turnierspiel">🏆</span> ` : ""}${showVariant ? `<span class="muted">${esc(m.v)} · </span>` : ""}${m.p.map((p,i)=>i===m.w ? `<b class="pn" title="Sieger">✓ ${plink(p.id, NAMES.get(p.id))}</b>` : `<span class="pn">${plink(p.id, NAMES.get(p.id))}</span>`).join(" – ")}
+      <span class="who">${showVariant ? `<span class="muted">${esc(m.v)} · </span>` : ""}${m.p.map((p,i)=>i===m.w ? `<b class="pn" title="Sieger">✓ ${plink(p.id, NAMES.get(p.id))}</b>` : `<span class="pn">${plink(p.id, NAMES.get(p.id))}</span>`).join(" – ")}
       ${m.legs>1 ? `<span class="muted">(${m.p.map(p=>p.lw).join(":")})</span>` : ""}</span>
       <span class="avg">${val}</span></div>`;
   }).join("")}</div>`;
@@ -1086,7 +1056,6 @@ function render(push){
   tabIntoView();
   $("#game").value = state.game;
   $("#season").value = state.season;
-  $("#notu").checked = !!state.notu;
   $("#view").innerHTML = VIEWS[state.tab]();
   save(); syncHash(push === true);
   $("#ev")?.addEventListener("change", e => { state.evening = e.target.value; render(); });
@@ -1118,12 +1087,9 @@ addEventListener("resize", tabHint);
 addEventListener("afterprint", () => document.body.classList.remove("print-rules"));
 document.querySelectorAll("nav button").forEach(b=>b.addEventListener("click", ()=>{ state.tab = b.dataset.tab; render(true); }));
 $("#game").addEventListener("change", e => { state.game = e.target.value; render(true); });
-$("#notu").addEventListener("change", e => { state.notu = e.target.checked; render(true); });
 // Spielernamen (data-p) und Duell-Zellen (data-d1/d2) überall in #view: ein Listener; Strg/Cmd/Mittelklick öffnet den Link normal im neuen Tab
 $("#view").addEventListener("click", e => {
   if (TV || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-  const so = e.target.closest("[data-sort]");
-  if (so) { e.preventDefault(); const k = so.dataset.sort; go(k === state.sk ? {sr:!state.sr} : {sk:k, sr:false}); return; }
   const t = e.target.closest("[data-p],[data-d1]"); if (!t) return;
   e.preventDefault();
   go(t.dataset.d1 ? {tab:"duell", d1:t.dataset.d1, d2:t.dataset.d2} : {tab:"spieler", player:t.dataset.p});
